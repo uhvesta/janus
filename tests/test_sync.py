@@ -431,6 +431,37 @@ def test_sync_only_api():
     assert q.sync_q.get() == 1
 
 
+def test_notify_async_race_with_loop_close():
+    q = janus.Queue()
+    loop = asyncio.new_event_loop()
+    loop.set_exception_handler(lambda _loop, _ctx: None)
+
+    async def setup():
+        t = asyncio.create_task(q.async_q.get())
+        await asyncio.sleep(0)
+        return t
+
+    _task = loop.run_until_complete(setup())
+    errors = []
+    started = threading.Event()
+
+    def bg_put():
+        started.set()
+        for i in range(5):
+            try:
+                q.sync_q.put(i)
+            except Exception as exc:
+                errors.append(exc)
+
+    th = threading.Thread(target=bg_put)
+    th.start()
+    started.wait()
+    loop.close()
+    th.join()
+    del _task
+    assert not errors, f"Unexpected errors in sync_q.put during loop.close(): {errors}"
+
+
 class TestQueueShutdown:
     @pytest.mark.asyncio
     async def test_shutdown_empty(self):

@@ -262,7 +262,11 @@ class Queue(Generic[T]):
         if loop is None or loop.is_closed():
             # async API is not available, nothing to notify
             return
-        loop.call_soon_threadsafe(self._setup_async_notifier, loop, method)
+        try:
+            loop.call_soon_threadsafe(self._setup_async_notifier, loop, method)
+        except RuntimeError:
+            if not loop.is_closed():
+                raise
 
 
 class _SyncQueueProxy(SyncQueue[T]):
