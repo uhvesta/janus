@@ -187,18 +187,20 @@ class Queue(Generic[T]):
     async def wait_closed(self) -> None:
         """Wait for finishing all pending activities"""
         # should be called from loop after close().
-        # Nobody should put/get at this point,
-        # so lock acquiring is not required
-        if not self._is_shutdown:
-            raise RuntimeError("Waiting for non-closed queue")
+        # Synchronize with any concurrent shutdown() so all _notify_async()
+        # callbacks are scheduled before yielding to the event loop.
+        with self._sync_mutex:
+            if not self._is_shutdown:
+                raise RuntimeError("Waiting for non-closed queue")
         # give a chance for the task-done callbacks
         # of async tasks created inside
         # _notify_async()
         # methods to be executed.
         await asyncio.sleep(0)
-        if not self._pending:
-            return
-        await asyncio.wait(self._pending)
+        while self._pending:
+            await asyncio.wait(self._pending)
+            if self._pending:
+                await asyncio.sleep(0)
 
     async def aclose(self) -> None:
         """Shutdown the queue and wait for actual shutting down"""

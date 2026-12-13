@@ -382,3 +382,45 @@ class TestMixedMode:
 
         with pytest.raises(janus.AsyncQueueShutDown):
             await task
+
+    @pytest.mark.asyncio
+    async def test_wait_closed_during_graceful_shutdown(self):
+        loop = asyncio.get_running_loop()
+        q = janus.Queue(maxsize=1)
+        q.sync_q.put(1)
+        putter = asyncio.create_task(q.async_q.put(2))
+        joiner = asyncio.create_task(q.async_q.join())
+        await asyncio.sleep(0)
+
+        def worker():
+            q.sync_q.get()
+            q.sync_q.task_done()
+
+        fut = loop.run_in_executor(None, worker)
+        q.shutdown(immediate=False)
+        await fut
+        await q.wait_closed()
+        assert q.closed
+        with pytest.raises(janus.AsyncQueueShutDown):
+            await putter
+        await joiner
+
+    @pytest.mark.asyncio
+    async def test_wait_closed_concurrent_close_from_thread(self):
+        loop = asyncio.get_running_loop()
+        q = janus.Queue()
+        getter = asyncio.create_task(q.async_q.get())
+        await asyncio.sleep(0)
+
+        fut = loop.run_in_executor(None, q.close)
+        while True:
+            try:
+                await q.wait_closed()
+                break
+            except RuntimeError:
+                await asyncio.sleep(0)
+
+        await fut
+        assert q.closed
+        with pytest.raises(janus.AsyncQueueShutDown):
+            await getter
